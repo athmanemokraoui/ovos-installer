@@ -1,6 +1,46 @@
-Last Edit: Claude (Sonnet 5.6) - 2026-12-31 - Motive: Let users choose the wake word.
+Last Edit: Claude (Sonnet 5.6) - 2027-01-01 - Motive: Keep Raspberry Pi package changes off the macOS runners.
 
 # Audit
+
+## 2027-01-01 — Raspberry Pi packages have their own file
+
+- **Fixed:** changing the Raspberry Pi package list edited `utils/common.sh`, which every platform
+  loads, so CI ran the macOS jobs for a change a Mac never executes.
+- **Limit:** `utils/common.sh` still loads the new file on macOS. A mistake that only breaks there
+  would show on the push to `main`, not on the pull request.
+
+## 2027-01-01 — A library missing for Mark 1 detection
+
+- **Fixed:** `avrdude` needs `libftdi`, which the installer did not install. Raspberry Pi OS has it
+  through `rpi-eeprom`; a system without it could not detect a Mark 1 on the first run.
+- **Open, not tested:** on AlmaLinux and Rocky, `hidapi` is installed before EPEL is enabled, and
+  the base repositories do not carry it. `libgpiod` is not installed by this step on any family.
+
+## 2027-01-01 — Downloads without an integrity check
+
+- **Fixed:** `avrdude` and its configuration were downloaded from `artifacts.smartgic.io` and used
+  as root without any check. They come from the `avrdude-v8.1` release of this repository now and
+  must match a SHA-256 pinned in [`constants.sh`](utils/constants.sh).
+- **Fixed:** the ggwave step ran `uv` with `--trusted-host whl.smartgic.io`, which turns
+  certificate checking off for that host. Its wheels (0.4.2) had not been selected since PyPI
+  published 0.4.3 in March 2026, so the server is no longer used.
+- **Open:** nothing independent can confirm how the `avrdude` binaries were built. A workflow that
+  builds them from the upstream source would give them a traceable origin.
+
+## 2026-12-31 — Size of the quality tests
+
+- **Fixed:** one 6,000-line test file ran its 236 tests one after another in CI and made every pull
+  request that added a test conflict with the others.
+
+## 2026-12-31 — ansible-core patch releases
+
+- **Fixed:** security and bug fixes of the pinned ansible-core series would not have been proposed.
+
+## 2026-12-31 — Satellite sign-in
+
+- **Fixed:** a wrong address, key or password was only noticed as a silent satellite.
+- **Open:** the check does not tell a wrong key from a listener that is off, and it cannot see
+  whether the satellite has been allowed to speak.
 
 ## 2026-12-31 — Wake word settings
 

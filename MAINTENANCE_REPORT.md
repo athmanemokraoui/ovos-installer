@@ -1,6 +1,100 @@
-Last Edit: Claude (Sonnet 5.6) - 2026-12-31 - Motive: Let users choose the wake word.
+Last Edit: Claude (Sonnet 5.6) - 2027-01-01 - Motive: Keep Raspberry Pi package changes off the macOS runners.
 
 # Maintenance report
+
+## 2027-01-01 — Raspberry Pi packages in their own file
+
+- The list moved from `required_packages()` to
+  [`raspberrypi_packages()`](utils/raspberrypi_packages.sh). The packages installed are unchanged.
+- [`platform_changes.sh`](.github/scripts/platform_changes.sh) treats the file as Linux only, and its
+  tests moved to [`raspberrypi.bats`](tests/bats/raspberrypi.bats). The Arch scenario watches it too.
+- Review fix: [`common.sh`](utils/common.sh) loads the file without `dirname`, so it still loads with
+  an empty `PATH`, as a test in [`mark1.bats`](tests/bats/mark1.bats) requires.
+
+### Transparency Report
+
+- **AI Model:** Claude Sonnet 5.6.
+- **Actions Taken:** moved the list and its tests, updated CI detection and these entries.
+- **Oversight:** requested by a maintainer; the change awaits their review.
+
+## 2027-01-01 — libftdi for Mark 1 detection
+
+- [`required_packages()`](utils/common.sh) adds `libftdi1-2` (Debian family, openSUSE) or `libftdi`
+  (Fedora, Arch) on a Raspberry Pi. Enterprise Linux is unchanged: only EPEL has it there.
+- Package names checked against the distribution indexes. Covered by
+  [`mark1.bats`](tests/bats/mark1.bats), run in CI.
+
+### Transparency Report
+
+- **AI Model:** Claude Sonnet 5.6.
+- **Actions Taken:** ran the detection on a Mark 1, changed the package list, tests and these entries.
+- **Oversight:** requested by a maintainer; the change awaits their review.
+
+## 2027-01-01 — Downloaded files are checked
+
+- [`setup_avrdude()`](utils/common.sh) downloads from the `avrdude-v8.1` pre-release of this
+  repository and removes any file that does not match its pinned SHA-256. The four files are the
+  ones served before, byte for byte, with the AVRDUDE source attached for its licence.
+- The official AVRDUDE ARM64 builds have no GPIO support and Debian ships 7.1 without `libgpiod`,
+  so a separate build is still needed.
+- The ggwave task installs from PyPI like every other package; no install turns certificate
+  checks off.
+- Verified: both builds downloaded from the release and matched; tests in
+  [`hardware_detection.bats`](tests/bats/hardware_detection.bats) cover a mismatch.
+  Not tested on a Mark 1.
+
+### Transparency Report
+
+- **AI Model:** Claude Sonnet 5.6.
+- **Actions Taken:** checked both download servers' use, published the release, changed the
+  download code and the ggwave task, wrote tests and these entries.
+- **Oversight:** requested by a maintainer; the change awaits their review.
+
+## 2026-12-31 — Test files by topic
+
+- `code_quality.bats` had 236 tests and 6,000 lines. They are in 13 `quality_<topic>.bats` files now,
+  the shell style tests staying in [`code_quality.bats`](tests/bats/code_quality.bats), with the
+  shared setup in [`quality_helper.bash`](tests/bats/quality_helper.bash). CI runs files in
+  parallel and the tests of one file in turn, so smaller files finish sooner.
+- Moved verbatim: the same 236 test names, and no line of the old file dropped.
+- Older entries below name `code_quality.bats` for tests that have since moved.
+
+### Transparency Report
+
+- **AI Model:** Claude Sonnet 5.6, via Claude Code.
+- **Actions Taken:** split the file with a script and compared the result with the original.
+- **Oversight:** requested by the maintainer.
+
+## 2026-12-31 — Renovate and ansible-core patches
+
+- Renovate proposes only the newest release of a major, and minor updates of ansible-core are off,
+  so a newer minor hid the patch releases of the pinned series. `separateMinorPatch` looks them up
+  on their own ([`renovate.json`](renovate.json)).
+- Verification: the rule is pinned in [`code_quality.bats`](tests/bats/code_quality.bats). **Not
+  verified:** a Renovate run with the change.
+
+### Transparency Report
+
+- **AI Model:** Claude Sonnet 5.6, via Claude Code.
+- **Actions Taken:** acted on a CodeRabbit review note on #730.
+- **Oversight:** requested by the maintainer.
+
+## 2026-12-31 — Satellite sign-in check
+
+- After writing a satellite's identity, the playbook tries `hivemind-client test-identity` for 30
+  seconds (#725), with both methods. The result is on the finish screen and in the log; a failure
+  warns and does not fail the install.
+- hivemind-bus-client 0.4.4 retries a refused sign-in for ever, so the time limit reports it.
+  Checked against a local hivemind-core 4.0.0: right credentials succeed in 1 s; a wrong password, a
+  wrong key and a closed port never return.
+- The two new finish texts are in English in every language until they are translated.
+- Verification: [`hivemind_check.bats`](tests/bats/hivemind_check.bats). **Not verified:** a
+  satellite install against a real listener on another machine, and the containers method.
+
+### Transparency Report
+
+- **AI Model:** Claude Sonnet 5.6, via Claude Code.
+- **Actions Taken:** tried the client against a local listener, wrote the change and its tests.
 
 ## 2026-12-31 — Wake word choice
 
@@ -829,7 +923,7 @@ locale is captured in [setup](setup.sh) before the installer replaces it.
 `OVOS_INSTALLER_ASCII=1` forces plain text, `=0` the symbols. Messages in
 [common helpers](utils/common.sh), [speech detection](utils/speech.sh) and
 [cancellation](tui/navigation.sh) use the chosen marks; the
-[reboot ordering test](tests/bats/code_quality.bats#L3693) follows the startup
+[reboot ordering test](tests/bats/quality_setup.bats) follows the startup
 message. Installer control flow is unchanged.
 
 A shell cannot see the font, so a UTF-8 desktop terminal lacking a glyph still

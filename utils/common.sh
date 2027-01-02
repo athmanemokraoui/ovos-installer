@@ -4,6 +4,10 @@ set -euo pipefail
 # Functions in this file are mostly called by setup.sh but most of
 # the exported variables are consumed within the Ansible playbook.
 
+# shellcheck source=utils/raspberrypi_packages.sh
+# No external command here: this file has to load with an empty PATH.
+source "${BASH_SOURCE[0]%common.sh}raspberrypi_packages.sh"
+
 # $'...' so these hold the actual escape bytes: printf '%s' and echo both
 # render them, and no consumer has to interpret backslashes to get colour.
 done_format=$'\e[32mdone\e[0m'
@@ -149,6 +153,23 @@ function cleanup_ha_extra_vars_file() {
     fi
 }
 
+# A file the playbook writes "ok" or "failed" into after it tried to sign a
+# satellite in to its HiveMind listener; the finish screen reads it. Without one the
+# screen says nothing about it, so a failure to create it is not a reason to stop.
+function prepare_hivemind_check_file() {
+    HIVEMIND_CHECK_FILE=""
+    if [ "${PROFILE:-}" == "satellite" ]; then
+        HIVEMIND_CHECK_FILE="$(mktemp "${TMPDIR:-/tmp}/ovos-hivemind-check.XXXXXX" 2>>"$LOG_FILE" || true)"
+    fi
+}
+
+function cleanup_hivemind_check_file() {
+    if [ -n "${HIVEMIND_CHECK_FILE:-}" ]; then
+        rm -f "$HIVEMIND_CHECK_FILE" 2>/dev/null || true
+        HIVEMIND_CHECK_FILE=""
+    fi
+}
+
 # Remove the temporary installer-only pip configuration override when present.
 function cleanup_installer_pip_config() {
     local pip_config_file="${OVOS_INSTALLER_PIP_CONFIG_FILE:-}"
@@ -167,6 +188,7 @@ function cleanup_installer_pip_config() {
 # Consolidated runtime cleanup hook used by setup.sh EXIT/INT/TERM handling.
 function cleanup_installer_runtime() {
     cleanup_ha_extra_vars_file
+    cleanup_hivemind_check_file
     cleanup_installer_pip_config
     release_installer_lock
 }
@@ -1117,29 +1139,10 @@ function required_packages() {
     # Add extra packages if a Raspberry Pi board is detected
     local extra_packages=()
     if [ "${RASPBERRYPI_MODEL:-N/A}" != "N/A" ]; then
-        extra_packages+=("i2c-tools")
-        extra_packages+=("iw")
-        # The avrdude bundle used for Mark 1 detection links against hidapi
-        # and, in the libgpiod3 flavour, against libusb-0.1. Neither ships by
-        # default, and the two are named differently on every family.
-        case "${DISTRO_NAME}" in
-        debian | ubuntu | raspbian | linuxmint | zorin | neon | pop | elementary)
-            extra_packages+=("libhidapi-libusb0")
-            extra_packages+=("libusb-0.1-4")
-            ;;
-        fedora | almalinux | rocky | centos)
-            extra_packages+=("hidapi")
-            extra_packages+=("libusb-compat-0.1")
-            ;;
-        opensuse-tumbleweed | opensuse-leap | opensuse-slowroll)
-            extra_packages+=("libhidapi-libusb0")
-            extra_packages+=("libusb-0_1-4")
-            ;;
-        arch | manjaro | endeavouros | cachyos)
-            extra_packages+=("hidapi")
-            extra_packages+=("libusb-compat")
-            ;;
-        esac
+        local package
+        while IFS= read -r package; do
+            extra_packages+=("$package")
+        done < <(raspberrypi_packages "${DISTRO_NAME}")
     fi
     local install_status=0
 
@@ -2225,9 +2228,13 @@ function resolve_avrdude_artifact_urls() {
     case "$(detect_libgpiod_abi || true)" in
     3)
         bundle="libgpiod3"
+        export AVRDUDE_BINARY_SHA256="$AVRDUDE_SHA256_LIBGPIOD3"
+        export AVRDUDE_CONFIG_SHA256="$AVRDUDE_CONFIG_SHA256_LIBGPIOD3"
         ;;
     2)
         bundle="libgpiod2"
+        export AVRDUDE_BINARY_SHA256="$AVRDUDE_SHA256_LIBGPIOD2"
+        export AVRDUDE_CONFIG_SHA256="$AVRDUDE_CONFIG_SHA256_LIBGPIOD2"
         ;;
     *)
         printf '%s\n' "[warn] Unable to determine libgpiod ABI for Mark 1 detection." >>"$LOG_FILE"
@@ -2235,8 +2242,8 @@ function resolve_avrdude_artifact_urls() {
         ;;
     esac
 
-    export AVRDUDE_BINARY_URL="${AVRDUDE_ARTIFACT_BASE_URL}/${AVRDUDE_ARTIFACT_VERSION}/${AVRDUDE_ARTIFACT_ARCH}/${bundle}/avrdude"
-    export AVRDUDE_CONFIG_URL="${AVRDUDE_ARTIFACT_BASE_URL}/${AVRDUDE_ARTIFACT_VERSION}/${AVRDUDE_ARTIFACT_ARCH}/${bundle}/avrdude.conf"
+    export AVRDUDE_BINARY_URL="${AVRDUDE_ARTIFACT_BASE_URL}/avrdude-${AVRDUDE_ARTIFACT_VERSION}/avrdude-${AVRDUDE_ARTIFACT_ARCH}-${bundle}"
+    export AVRDUDE_CONFIG_URL="${AVRDUDE_ARTIFACT_BASE_URL}/avrdude-${AVRDUDE_ARTIFACT_VERSION}/avrdude-${AVRDUDE_ARTIFACT_ARCH}-${bundle}.conf"
     printf '%s\n' "[info] Selected avrdude ${bundle} artifact for Mark 1 detection." >>"$LOG_FILE"
     return 0
 }
@@ -2280,8 +2287,24 @@ function avrdude_shared_libraries_present() {
     return 1
 }
 
-# Downloads avrdude binary with libgpiod support from
-# https://artifacts.smartgic.io. Once downloaded, a custom avrduderc will
+# Succeeds when the file has the expected SHA-256. A file that does not is removed,
+# so that nothing later runs or reads it.
+function verify_download_checksum() {
+    local file="$1"
+    local expected="$2"
+
+    if printf '%s  %s\n' "$expected" "$file" | sha256sum -c - &>>"$LOG_FILE"; then
+        return 0
+    fi
+
+    rm -f "$file"
+    log_warn "${WARNING_MARK} ${file##*/} does not match its pinned checksum and was removed."
+    printf '%s\n' "[warn] Checksum mismatch, removed: ${file}" >>"$LOG_FILE"
+    return 1
+}
+
+# Downloads avrdude binary with libgpiod support from the avrdude release of
+# ovos-installer and checks it against the pinned checksum. Once downloaded, a custom avrduderc will
 # be created with the Mark 1 required pinout. This binary will only be
 # downloaded when I2C 1a address (UU reserved address) and Raspberry Pi
 # board are detected.
@@ -2303,6 +2326,10 @@ function setup_avrdude() {
 
     if ! download_with_retry "$avrdude_binary_url" "$AVRDUDE_BINARY_PATH"; then
         printf '%s\n' "[warn] Failed to download avrdude binary for Mark 1 detection." >>"$LOG_FILE"
+        return 1
+    fi
+
+    if ! verify_download_checksum "$AVRDUDE_BINARY_PATH" "$AVRDUDE_BINARY_SHA256"; then
         return 1
     fi
 
@@ -2342,6 +2369,10 @@ EOF
 
     if ! download_with_retry "$avrdude_config_url" "$AVRDUDE_CONFIG_PATH"; then
         printf '%s\n' "[warn] Failed to download avrdude configuration for Mark 1 detection." >>"$LOG_FILE"
+        return 1
+    fi
+
+    if ! verify_download_checksum "$AVRDUDE_CONFIG_PATH" "$AVRDUDE_CONFIG_SHA256"; then
         return 1
     fi
 }

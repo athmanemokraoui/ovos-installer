@@ -1,4 +1,4 @@
-Last Edit: Claude (Sonnet 5.5) - 2026-12-16 - Motive: Explain the serial container creation on podman.
+Last Edit: Claude (Sonnet 5.6) - 2027-01-01 - Motive: Check downloaded files and drop the unverified wheel server.
 
 # Frequently asked questions
 
@@ -78,8 +78,21 @@ installation. Real-device timing remains a separate validation step.
 
 The test fixture used Linux-specific `stat -c` flags. The production upload file still uses mode 0600. [The corrected fixture](tests/bats/error_report.bats) uses Python to read permissions and also verifies that a mode 0644 fixture is recognized.
 
+## The installer says my satellite could not sign in. What now?
+
+The installation itself succeeded. Check that the HiveMind listener is running and reachable, and
+the address, port, access key and password. `hivemind-client test-identity` on the satellite tries
+again (in a containers install, inside the `hivemind_cli` container); older releases of the client
+keep trying until you stop them.
+
 ## How do I change the wake word?
 
 Run the installer again and pick one on the wake word screen: Hey Mycroft (the default), Hey Scout,
 Hey Kit or Sheila. In a scenario file the setting is `wake_word`, and `WAKE_WORD` works as an
 environment variable. The `server` profile has no microphone, so it is not asked.
+
+## Where does the Mark 1 `avrdude` come from?
+
+From the `avrdude-v8.1` release of this repository: a build with `linuxgpio` support through
+`libgpiod`, which the official ARM64 builds lack. The installer removes a download that does not
+match its pinned SHA-256 and skips the Mark 1 probe.
